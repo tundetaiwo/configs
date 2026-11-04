@@ -131,6 +131,20 @@ local claude_sessions = {}
 -- per-session border colours so each Claude float is distinguishable at a glance
 local claude_border_colors = { "#f38ba8", "#a6e3a1", "#89b4fa" }
 
+-- Claude runs with "tui": "fullscreen" (alternate screen), so the terminal
+-- buffer has no scrollback and nvim's own <C-u>/<C-d> have nothing to scroll.
+-- Instead send PageUp/PageDown escape codes straight to the job so Claude
+-- scrolls its own transcript. chansend works from terminal-normal mode too,
+-- so <A-d> then <C-u>/<C-d> still scrolls (overrides the global "t" <C-u>).
+local function claude_scroll_maps(term)
+	local keys = { ["<C-u>"] = "\27[5~", ["<C-d>"] = "\27[6~" }
+	for lhs, seq in pairs(keys) do
+		vim.keymap.set({ "n", "t" }, lhs, function()
+			if term.job_id then vim.fn.chansend(term.job_id, seq) end
+		end, { noremap = true, silent = true, buffer = term.bufnr, desc = "scroll Claude transcript" })
+	end
+end
+
 local function claude_cycle(delta)
 	local from = claude_sessions[claude_current]
 	claude_current = ((claude_current - 1 + delta) % NUM_CLAUDE) + 1
@@ -151,6 +165,11 @@ for i = 1, NUM_CLAUDE do
 		dir = "git_dir",
 		direction = "float",
 		close_on_exit = true,
+		-- toggleterm's auto_scroll runs `G` on every output chunk, and each
+		-- <C-u>/<C-d> (claude_scroll_maps) makes Claude redraw, so the
+		-- terminal-normal cursor got yanked to the bottom. Fullscreen Claude
+		-- has no scrollback to follow anyway.
+		auto_scroll = false,
 		float_opts = {
 			border = "double",
 			title_pos = "left",
@@ -163,6 +182,7 @@ for i = 1, NUM_CLAUDE do
 				{ noremap = true, silent = true, buffer = term.bufnr })
 			vim.keymap.set({ "n", "t" }, "<A-p>", function() claude_cycle(-1) end,
 				{ noremap = true, silent = true, buffer = term.bufnr })
+			claude_scroll_maps(term)
 		end,
 	})
 end
