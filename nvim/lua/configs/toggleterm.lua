@@ -143,6 +143,25 @@ local function claude_scroll_maps(term)
 			if term.job_id then vim.fn.chansend(term.job_id, seq) end
 		end, { noremap = true, silent = true, buffer = term.bufnr, desc = "scroll Claude transcript" })
 	end
+
+	-- <C-j>/<C-k>: finer scrolling. Claude has no line-scroll key, so send SGR
+	-- mouse-wheel events (button 65 = down, 64 = up) at the float's centre,
+	-- same as a trackpad scroll. Buffer-local, so this only shadows the global
+	-- <C-j>/<C-k> wincmd maps (mappings.lua) inside Claude floats, where
+	-- moving to the window below/above just drops focus out of the float.
+	local wheel = { ["<C-j>"] = 65, ["<C-k>"] = 64 }
+	for lhs, button in pairs(wheel) do
+		vim.keymap.set({ "n", "t" }, lhs, function()
+			if not term.job_id then return end
+			local win = term.window
+			local row, col = 1, 1
+			if win and vim.api.nvim_win_is_valid(win) then
+				row = math.floor(vim.api.nvim_win_get_height(win) / 2) + 1
+				col = math.floor(vim.api.nvim_win_get_width(win) / 2) + 1
+			end
+			vim.fn.chansend(term.job_id, string.format("\27[<%d;%d;%dM", button, col, row))
+		end, { noremap = true, silent = true, buffer = term.bufnr, desc = "scroll Claude transcript by line" })
+	end
 end
 
 local function claude_cycle(delta)
