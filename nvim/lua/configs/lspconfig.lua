@@ -16,7 +16,7 @@ end
 -- Disable semantic tokens
 local function make_on_init()
 	return function(client)
-		if client.supports_method "textDocument/semanticTokens" then
+		if client:supports_method("textDocument/semanticTokens") then
 			client.server_capabilities.semanticTokensProvider = nil
 		end
 	end
