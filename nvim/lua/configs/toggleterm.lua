@@ -1,4 +1,5 @@
 local Terminal = require('toggleterm.terminal').Terminal
+local floatgroup = require('floatgroup')
 
 
 require('toggleterm').setup({})
@@ -17,93 +18,34 @@ local function _window_toggle(window)
 end
 
 
--- Float Window --
--- Three persistent plain terminal sessions sharing one floating slot, mirroring
--- the Claude sessions below. <A-i> toggles the current session; <A-n>/<A-p>
--- (buffer-local, so they only act inside a terminal float) cycle to the
--- next/previous session, swapping the visible float.
-local NUM_TERM = 3
-local term_current = 1
-local term_sessions = {}
+-- Float Windows --
+-- Two groups of floating sessions, plain terminals and Claude, each with any
+-- number of sessions (list handling and numbering live in
+-- lua/floatgroup.lua):
+--   <A-i> / <A-c>  toggle the current terminal / Claude session (starts one if
+--                  there are none)
+--   <A-I> / <A-C>  create a new terminal / Claude session
+-- and buffer-local to these floats:
+--   <A-n> / <A-p>  next / previous session in the group
+--   <A-x>          delete this session; later ones shift down a number
 
-local function term_cycle(delta)
-	local from = term_sessions[term_current]
-	term_current = ((term_current - 1 + delta) % NUM_TERM) + 1
-	local to = term_sessions[term_current]
-	if from and from ~= to and from:is_open() then
-		from:close()
-	end
-	to:open()
-	if require("splitterm").autofocus_enabled() then
-		to:set_mode("i")
-	end
-end
+-- Terminals --
+local terminals = floatgroup.new({
+	label = "Terminal",
+	create = function()
+		return {
+			float_opts = {
+				border = "double",
+				size = 40,
+			},
+		}
+	end,
+})
 
-for i = 1, NUM_TERM do
-	term_sessions[i] = Terminal:new({
-		display_name = "Terminal " .. i,
-		direction = "float",
-		float_opts = {
-			border = "double",
-			size = 40,
-		},
-		close_on_exit = true,
-		on_open = function(term)
-			vim.keymap.set({ "n", "t" }, "<A-n>", function() term_cycle(1) end,
-				{ noremap = true, silent = true, buffer = term.bufnr })
-			vim.keymap.set({ "n", "t" }, "<A-p>", function() term_cycle(-1) end,
-				{ noremap = true, silent = true, buffer = term.bufnr })
-		end,
-	})
-end
-
-local function term_job_alive(term)
-	return term.job_id and vim.fn.jobwait({ term.job_id }, 0)[1] == -1
-end
-
--- <A-x> (mappings.lua) force-kills whichever session is visible, which leaves
--- term_current pointing at a dead slot. If the current slot is still alive,
--- this is a normal toggle (close if visible, resume if hidden). If it died
--- (e.g. via <A-x>), go to the lowest-numbered slot that still has a job alive
--- in the background (1, then 2, then 3); if none are alive, open a fresh
--- Terminal 1.
-local function term_toggle()
-	local current = term_sessions[term_current]
-
-	-- job_id == nil means this slot has never been spawned yet (first-ever
-	-- toggle, or a slot no one has visited) -- just open it, don't hunt for others.
-	if current.job_id == nil or term_job_alive(current) then
-		if current:is_open() then
-			current:close()
-		else
-			current:open()
-			if require("splitterm").autofocus_enabled() then
-				current:set_mode("i")
-			end
-		end
-		return
-	end
-
-	for i = 1, NUM_TERM do
-		local term = term_sessions[i]
-		if term_job_alive(term) then
-			term_current = i
-			term:open()
-			if require("splitterm").autofocus_enabled() then
-				term:set_mode("i")
-			end
-			return
-		end
-	end
-
-	term_current = 1
-	term_sessions[1]:open()
-	if require("splitterm").autofocus_enabled() then
-		term_sessions[1]:set_mode("i")
-	end
-end
-
-vim.keymap.set({ "n", "t" }, "<A-i>", term_toggle, { noremap = true, silent = true })
+vim.keymap.set({ "n", "t" }, "<A-i>", function() terminals:toggle() end,
+	{ noremap = true, silent = true, desc = "toggle current floating terminal" })
+vim.keymap.set({ "n", "t" }, "<A-I>", function() terminals:add() end,
+	{ noremap = true, silent = true, desc = "new floating terminal" })
 
 -- Lazy Git --
 local lazygit = Terminal:new({
@@ -122,14 +64,17 @@ vim.keymap.set("t", "<A-g>", function() _window_toggle(lazygit) end, { noremap =
 
 
 -- Claude --
--- Three persistent Claude sessions sharing one floating slot. <A-c> toggles the
--- current session; <A-n>/<A-p> (buffer-local, so they only act inside a Claude
--- float) cycle to the next/previous session, swapping the visible float.
-local NUM_CLAUDE = 3
-local claude_current = 1
-local claude_sessions = {}
+-- <A-C> prompts for a name (blank = let Claude name it from the conversation),
+-- shown in the border as "Claude 2: fix lsp". It is Claude's own session name,
+-- read from the terminal title it sets, so `/rename foo` inside Claude renames
+-- the float too, and `claude --resume foo` finds the session again later.
+
 -- per-session border colours so each Claude float is distinguishable at a glance
-local claude_border_colors = { "#f38ba8", "#a6e3a1", "#89b4fa" }
+local claude_border_colors = { "#f38ba8", "#a6e3a1", "#89b4fa", "#f9e2af", "#cba6f7", "#94e2d5" }
+-- toggleterm caches border highlights per terminal id, so ids are never reused
+-- (a new session would otherwise inherit a deleted one's colour). The offset
+-- keeps them clear of the ids toggleterm hands out itself.
+local claude_next_id = 1001
 
 -- Claude runs with "tui": "fullscreen" (alternate screen), so the terminal
 -- buffer has no scrollback and nvim's own <C-u>/<C-d> have nothing to scroll.
@@ -164,95 +109,72 @@ local function claude_scroll_maps(term)
 	end
 end
 
-local function claude_cycle(delta)
-	local from = claude_sessions[claude_current]
-	claude_current = ((claude_current - 1 + delta) % NUM_CLAUDE) + 1
-	local to = claude_sessions[claude_current]
-	if from and from ~= to and from:is_open() then
-		from:close()
+-- Claude's terminal title is "<status glyph> <session name>", where the glyph is
+-- a dingbat when idle and an animated braille spinner when busy. Until Claude
+-- sets one, b:term_title is nvim's default "term://..." buffer name.
+local function claude_name(term)
+	-- no buffer yet: the session is still being created
+	if not (term.bufnr and vim.api.nvim_buf_is_valid(term.bufnr)) then return term.session_name end
+	local title = vim.b[term.bufnr].term_title
+	if not title or vim.startswith(title, "term://") then return term.session_name end
+	local glyph = vim.fn.char2nr(title)
+	if glyph >= 0x2700 and glyph <= 0x28FF then
+		title = vim.trim(vim.fn.strcharpart(title, 1))
 	end
-	to:open()
-	if require("splitterm").autofocus_enabled() then
-		to:set_mode("i")
-	end
+	-- "Claude Code" is the placeholder title of a session with no name yet
+	if title == "" or title == "Claude Code" then return term.session_name end
+	return title
 end
 
-for i = 1, NUM_CLAUDE do
-	claude_sessions[i] = Terminal:new({
-		display_name = "Claude " .. i,
-		cmd = "claude",
-		dir = "git_dir",
-		direction = "float",
-		close_on_exit = true,
-		-- toggleterm's auto_scroll runs `G` on every output chunk, and each
-		-- <C-u>/<C-d> (claude_scroll_maps) makes Claude redraw, so the
-		-- terminal-normal cursor got yanked to the bottom. Fullscreen Claude
-		-- has no scrollback to follow anyway.
-		auto_scroll = false,
-		float_opts = {
-			border = "double",
-			title_pos = "left",
-		},
-		highlights = {
-			FloatBorder = { guifg = claude_border_colors[i] },
-		},
-		on_open = function(term)
-			vim.keymap.set({ "n", "t" }, "<A-n>", function() claude_cycle(1) end,
-				{ noremap = true, silent = true, buffer = term.bufnr })
-			vim.keymap.set({ "n", "t" }, "<A-p>", function() claude_cycle(-1) end,
-				{ noremap = true, silent = true, buffer = term.bufnr })
-			claude_scroll_maps(term)
-		end,
-	})
+-- First border colour no live session is using (repeats once they run out).
+local function claude_pick_color(sessions)
+	local used = {}
+	for _, session in ipairs(sessions) do
+		used[session.highlights.FloatBorder.guifg] = true
+	end
+	for _, color in ipairs(claude_border_colors) do
+		if not used[color] then return color end
+	end
+	return claude_border_colors[#sessions % #claude_border_colors + 1]
 end
 
-local function claude_job_alive(term)
-	return term.job_id and vim.fn.jobwait({ term.job_id }, 0)[1] == -1
-end
+local claude = floatgroup.new({
+	label = "Claude",
+	get_name = claude_name,
+	create = function(group, name)
+		name = name and vim.trim(name)
+		if name == "" then name = nil end
+		local id = claude_next_id
+		claude_next_id = claude_next_id + 1
+		return {
+			id = id,
+			session_name = name, -- ours, not toggleterm's: read by claude_name
+			cmd = name and ("claude " .. vim.fn.shellescape("--name=" .. name)) or "claude",
+			dir = "git_dir",
+			-- toggleterm's auto_scroll runs `G` on every output chunk, and each
+			-- <C-u>/<C-d> (claude_scroll_maps) makes Claude redraw, so the
+			-- terminal-normal cursor got yanked to the bottom. Fullscreen Claude
+			-- has no scrollback to follow anyway.
+			auto_scroll = false,
+			float_opts = {
+				border = "double",
+				title_pos = "left",
+			},
+			highlights = {
+				FloatBorder = { guifg = claude_pick_color(group.sessions) },
+			},
+			on_open = claude_scroll_maps,
+		}
+	end,
+})
 
--- <A-x> (mappings.lua) force-kills whichever session is visible, which leaves
--- claude_current pointing at a dead slot. If the current slot is still alive,
--- this is a normal toggle (close if visible, resume if hidden). If it died
--- (e.g. via <A-x>), go to the lowest-numbered slot that still has a job alive
--- in the background (1, then 2, then 3); if none are alive, open a fresh
--- Claude 1.
-local function claude_toggle()
-	local current = claude_sessions[claude_current]
-
-	-- job_id == nil means this slot has never been spawned yet (first-ever
-	-- toggle, or a slot no one has visited) -- just open it, don't hunt for others.
-	if current.job_id == nil or claude_job_alive(current) then
-		if current:is_open() then
-			current:close()
-		else
-			current:open()
-			if require("splitterm").autofocus_enabled() then
-				current:set_mode("i")
-			end
-		end
-		return
-	end
-
-	for i = 1, NUM_CLAUDE do
-		local term = claude_sessions[i]
-		if claude_job_alive(term) then
-			claude_current = i
-			term:open()
-			if require("splitterm").autofocus_enabled() then
-				term:set_mode("i")
-			end
-			return
-		end
-	end
-
-	claude_current = 1
-	claude_sessions[1]:open()
-	if require("splitterm").autofocus_enabled() then
-		claude_sessions[1]:set_mode("i")
-	end
-end
-
-vim.keymap.set({ "n", "t" }, "<A-c>", claude_toggle, { noremap = true, silent = true })
+vim.keymap.set({ "n", "t" }, "<A-c>", function() claude:toggle() end,
+	{ noremap = true, silent = true, desc = "toggle current Claude session" })
+vim.keymap.set({ "n", "t" }, "<A-C>", function()
+	vim.ui.input({ prompt = "New Claude session name (blank = auto): " }, function(name)
+		if name then claude:add(name) end -- nil = cancelled
+	end)
+end, { noremap = true, silent = true, desc = "new named Claude session" })
 
 
 vim.keymap.set("t", "<C-u>", "<C-\\><C-n><C-u>",
