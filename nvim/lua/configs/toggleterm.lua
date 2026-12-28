@@ -154,6 +154,10 @@ local claude = floatgroup.new({
 			session_name = name, -- ours, not toggleterm's: read by claude_name
 			cmd = name and ("claude " .. vim.fn.shellescape("--name=" .. name)) or "claude",
 			dir = "git_dir",
+			-- Hide tmux from Claude: when it sees $TMUX it wraps its copy-on-select
+			-- clipboard write in a tmux passthrough sequence, which nvim's terminal
+			-- can't parse and prints over the prompt as "52;c;<base64>".
+			env = { TMUX = "" },
 			-- toggleterm's auto_scroll runs `G` on every output chunk, and each
 			-- <C-u>/<C-d> (claude_scroll_maps) makes Claude redraw, so the
 			-- terminal-normal cursor got yanked to the bottom. Fullscreen Claude
