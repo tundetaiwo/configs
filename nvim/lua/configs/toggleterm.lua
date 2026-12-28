@@ -20,14 +20,17 @@ end
 
 -- Float Windows --
 -- Two groups of floating sessions, plain terminals and Claude, each with any
--- number of sessions (list handling and numbering live in
+-- number of sessions (list handling, numbering and the picker live in
 -- lua/floatgroup.lua):
 --   <A-i> / <A-c>  toggle the current terminal / Claude session (starts one if
 --                  there are none)
 --   <A-I> / <A-C>  create a new terminal / Claude session
+--   <A-s>          pick from all sessions of both groups
 -- and buffer-local to these floats:
 --   <A-n> / <A-p>  next / previous session in the group
 --   <A-x>          delete this session; later ones shift down a number
+vim.keymap.set({ "n", "t" }, "<A-s>", floatgroup.pick,
+	{ noremap = true, silent = true, desc = "pick a floating terminal/Claude session" })
 
 -- Terminals --
 local terminals = floatgroup.new({

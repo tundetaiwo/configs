@@ -7,6 +7,8 @@ local M = {}
 
 local Terminal = require("toggleterm.terminal").Terminal
 
+local groups = {} -- in registration order, for the picker
+
 local Group = {}
 Group.__index = Group
 
@@ -17,7 +19,9 @@ Group.__index = Group
 
 ---@param spec FloatGroupSpec
 function M.new(spec)
-	return setmetatable({ spec = spec, sessions = {}, current = nil }, Group)
+	local group = setmetatable({ spec = spec, sessions = {}, current = nil }, Group)
+	table.insert(groups, group)
+	return group
 end
 
 function Group:index(term)
@@ -120,6 +124,76 @@ function Group:toggle()
 	else
 		self:show(self.current)
 	end
+end
+
+-- The last screenful of a session's output, for the picker preview.
+local function tail(term, height)
+	if not (term.bufnr and vim.api.nvim_buf_is_valid(term.bufnr)) then return {} end
+	local lines = vim.api.nvim_buf_get_lines(term.bufnr, 0, -1, false)
+	local last = #lines
+	while last > 0 and vim.trim(lines[last]) == "" do
+		last = last - 1
+	end
+	return vim.list_slice(lines, math.max(1, last - height + 1), last)
+end
+
+-- Telescope picker over the sessions of every group; <CR> jumps to one.
+function M.pick()
+	local entries = {}
+	-- Session to show once the picker closes. toggleterm closes a float as soon as
+	-- it loses focus, so when opened from inside one, cancelling has to reopen it.
+	local target = nil
+	for _, group in ipairs(groups) do
+		group:refresh_titles()
+		for _, term in ipairs(group.sessions) do
+			local entry = { group = group, term = term }
+			table.insert(entries, entry)
+			if term:is_focused() then target = entry end
+		end
+	end
+	if #entries == 0 then
+		vim.notify("No floating terminal sessions open", vim.log.levels.INFO)
+		return
+	end
+
+	local actions = require("telescope.actions")
+	local action_state = require("telescope.actions.state")
+	local conf = require("telescope.config").values
+
+	require("telescope.pickers").new({ initial_mode = "normal" }, {
+		prompt_title = "Terminal Sessions",
+		finder = require("telescope.finders").new_table({
+			results = entries,
+			entry_maker = function(entry)
+				local title = entry.term.display_name
+				return { value = entry, display = title, ordinal = title }
+			end,
+		}),
+		sorter = conf.generic_sorter({}),
+		previewer = require("telescope.previewers").new_buffer_previewer({
+			title = "Session Preview",
+			define_preview = function(self, entry)
+				local height = vim.api.nvim_win_get_height(self.state.winid)
+				vim.api.nvim_buf_set_lines(self.state.bufnr, 0, -1, false, tail(entry.value.term, height))
+			end,
+		}),
+		attach_mappings = function(prompt_bufnr)
+			actions.select_default:replace(function()
+				local selection = action_state.get_selected_entry()
+				if selection then target = selection.value end
+				actions.close(prompt_bufnr)
+			end)
+			actions.close:enhance({
+				post = function()
+					-- the session may have exited while the picker was open
+					if target and target.group:index(target.term) then
+						target.group:show(target.term)
+					end
+				end,
+			})
+			return true
+		end,
+	}):find()
 end
 
 return M
