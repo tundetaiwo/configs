@@ -85,7 +85,7 @@ vim.api.nvim_create_autocmd('WinEnter', {
 	-- Allows for Ctrl+L to clear floating terminal
 	callback = function()
 		if vim.api.nvim_win_get_config(0).relative ~= '' then
-			pcall(vim.keymap.del, { "n", "t" }, "<C-l}")
+			pcall(vim.keymap.del, { "n", "t" }, "<C-l>")
 		else
 			vim.keymap.set({ "n", "t" }, '<C-l>', [[<Cmd>wincmd l<CR>]])
 		end
