@@ -23,7 +23,7 @@ end
 -- number of sessions (list handling, numbering and the picker live in
 -- lua/floatgroup.lua):
 --   <A-i> / <A-c>  toggle the current terminal / Claude session (starts one if
---                  there are none)
+--                  there are none; for Claude that asks for a name, as <A-C> does)
 --   <A-I> / <A-C>  create a new terminal / Claude session
 --   <A-s>          pick from all sessions of both groups
 -- and buffer-local to these floats:
@@ -67,10 +67,12 @@ vim.keymap.set("t", "<A-g>", function() _window_toggle(lazygit) end, { noremap =
 
 
 -- Claude --
--- <A-C> prompts for a name (blank = let Claude name it from the conversation),
--- shown in the border as "Claude 2: fix lsp". It is Claude's own session name,
--- read from the terminal title it sets, so `/rename foo` inside Claude renames
--- the float too, and `claude --resume foo` finds the session again later.
+-- New sessions prompt for a name (blank = let Claude name it from the
+-- conversation; "res" or "resume" = open Claude's picker of recent sessions in
+-- this repo and resume one instead). The name is shown in the border as
+-- "Claude 2: fix lsp". It is Claude's own session name, read from the terminal
+-- title it sets, so `/rename foo` inside Claude renames the float too, and
+-- `claude --resume foo` finds the session again later.
 
 -- per-session border colours so each Claude float is distinguishable at a glance
 local claude_border_colors = { "#f38ba8", "#a6e3a1", "#89b4fa", "#f9e2af", "#cba6f7", "#94e2d5" }
@@ -141,18 +143,28 @@ local function claude_pick_color(sessions)
 	return claude_border_colors[#sessions % #claude_border_colors + 1]
 end
 
+-- Typed at the name prompt, these open Claude's resume picker instead.
+local claude_resume_words = { res = true, resume = true }
+
 local claude = floatgroup.new({
 	label = "Claude",
 	get_name = claude_name,
 	create = function(group, name)
 		name = name and vim.trim(name)
 		if name == "" then name = nil end
+		local cmd = "claude"
+		if name and claude_resume_words[name:lower()] then
+			cmd = "claude --resume"
+			name = nil -- the resumed session brings its own
+		elseif name then
+			cmd = "claude " .. vim.fn.shellescape("--name=" .. name)
+		end
 		local id = claude_next_id
 		claude_next_id = claude_next_id + 1
 		return {
 			id = id,
 			session_name = name, -- ours, not toggleterm's: read by claude_name
-			cmd = name and ("claude " .. vim.fn.shellescape("--name=" .. name)) or "claude",
+			cmd = cmd,
 			dir = "git_dir",
 			-- Hide tmux from Claude: when it sees $TMUX it wraps its copy-on-select
 			-- clipboard write in a tmux passthrough sequence, which nvim's terminal
@@ -175,13 +187,16 @@ local claude = floatgroup.new({
 	end,
 })
 
-vim.keymap.set({ "n", "t" }, "<A-c>", function() claude:toggle() end,
-	{ noremap = true, silent = true, desc = "toggle current Claude session" })
-vim.keymap.set({ "n", "t" }, "<A-C>", function()
-	vim.ui.input({ prompt = "New Claude session name (blank = auto): " }, function(name)
+local function claude_new()
+	vim.ui.input({ prompt = "New Claude session name (blank = auto, res = resume): " }, function(name)
 		if name then claude:add(name) end -- nil = cancelled
 	end)
-end, { noremap = true, silent = true, desc = "new named Claude session" })
+end
+
+vim.keymap.set({ "n", "t" }, "<A-c>", function()
+	if claude.current then claude:toggle() else claude_new() end
+end, { noremap = true, silent = true, desc = "toggle current Claude session" })
+vim.keymap.set({ "n", "t" }, "<A-C>", claude_new, { noremap = true, silent = true, desc = "new named Claude session" })
 
 
 vim.keymap.set("t", "<C-u>", "<C-\\><C-n><C-u>",
