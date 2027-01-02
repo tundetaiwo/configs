@@ -28,7 +28,9 @@ end
 --   <A-s>          pick from all sessions of both groups
 -- and buffer-local to these floats:
 --   <A-n> / <A-p>  next / previous session in the group
---   <A-x>          delete this session; later ones shift down a number
+--   <A-x>          delete this session and show the previous one (or the next
+--                  if it was the first); later ones shift down a number
+--   <A-X>          delete this session and hide the float
 vim.keymap.set({ "n", "t" }, "<A-s>", floatgroup.pick,
 	{ noremap = true, silent = true, desc = "pick a floating terminal/Claude session" })
 

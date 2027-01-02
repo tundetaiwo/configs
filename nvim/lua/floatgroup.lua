@@ -86,6 +86,18 @@ function Group:delete(term)
 	term:shutdown()
 end
 
+-- Delete a session and show the one numbered just below it (after renumbering),
+-- or if it was number 1 the new number 1; hides the float if none are left.
+function Group:delete_and_show_previous(term)
+	local index = self:index(term)
+	self:delete(term)
+	local target = index and self.sessions[math.max(index - 1, 1)]
+	if target then
+		self.current = target
+		self:show(target)
+	end
+end
+
 -- Start a new session at the end of the list and show it.
 function Group:add(name)
 	local opts = self.spec.create(self, name)
@@ -100,7 +112,8 @@ function Group:add(name)
 		end
 		map("<A-n>", function() self:cycle(1) end, "next")
 		map("<A-p>", function() self:cycle(-1) end, "previous")
-		map("<A-x>", function() self:delete(term) end, "delete")
+		map("<A-x>", function() self:delete_and_show_previous(term) end, "delete and show previous")
+		map("<A-X>", function() self:delete(term) end, "delete and hide")
 		if on_open then on_open(term) end
 	end
 	opts.on_exit = function(term) self:forget(term) end
