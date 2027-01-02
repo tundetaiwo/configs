@@ -42,7 +42,7 @@ local plugins = {
 		dir = plugin_folder .. "nvim-tree.lua",
 		cmd = { "NvimTreeToggle", "NvimTreeFocus" },
 		config = function()
-			require("configs.nvimtree")
+			require("configs.nvimtree").setup()
 		end,
 		dependencies = { dir = plugin_folder .. "nvim-web-devicons" },
 	},
@@ -233,6 +233,13 @@ local plugins = {
 		config = function()
 			require("configs.csvview")
 		end
+	},
+	{
+    dir = plugin_folder .. "render-markdown.nvim/",
+    dependencies = {{ dir = plugin_folder .. "nvim-treesitter" }, { dir = plugin_folder .. "nvim-web-devicons" }},
+    ---@module 'render-markdown'
+    ---@type render.md.UserConfig
+    opts = {},
 	},
 	-- Vim slime (Sends to REPL)
 	{
